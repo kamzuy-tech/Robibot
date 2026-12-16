@@ -292,9 +292,9 @@ class RobotController(
         fun has(vararg w: String) = w.any { c.contains(it) }
         when {
             has("matikan pengawasan", "hentikan pengawasan", "berhenti jaga", "pengawasan mati") ->
-                setSurveillance(false)
+                applySurveillance(false)
             has("aktifkan pengawasan", "nyalakan pengawasan", "mode jaga", "jaga rumah", "awasi", "patroli") ->
-                setSurveillance(true)
+                applySurveillance(true)
             has("ikuti", "ikut aku", "ikut saya", "follow", "kemari", "ke sini") -> startFollow()
             has("berhenti", "stop", "setop", "diam") -> stopAll()
             has("maju") -> { say("Siap, maju!", Emotion.HAPPY); pulse(1f, 1f, 900) }
@@ -384,14 +384,14 @@ class RobotController(
 
     fun toggleFollow() = if (follow) stopAll() else startFollow()
 
-    fun setSurveillance(on: Boolean) {
+    fun applySurveillance(on: Boolean) {
         surveillance = on
         if (on) follow = false
         say(if (on) "Mode pengawasan aktif. Aku akan melapor kalau ada gerakan." else "Pengawasan dimatikan.",
             if (on) Emotion.ANGRY else Emotion.NEUTRAL)
     }
 
-    fun toggleSurveillance() = setSurveillance(!surveillance)
+    fun toggleSurveillance() = applySurveillance(!surveillance)
 
     fun testMotors() {
         scope.launch {
@@ -461,8 +461,8 @@ class RobotController(
             when (c) {
                 "follow" -> startFollow()
                 "stop" -> stopAll()
-                "watch_on" -> setSurveillance(true)
-                "watch_off" -> setSurveillance(false)
+                "watch_on" -> applySurveillance(true)
+                "watch_off" -> applySurveillance(false)
             }
         }
     }
