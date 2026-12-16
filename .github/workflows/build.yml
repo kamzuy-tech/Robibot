@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,3 +25,11 @@ jobs:
         with:
           name: Robi-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Robi.apk
+          gh release create "build-${{ github.run_number }}" Robi.apk \
+            --title "Robi build ${{ github.run_number }}" \
+            --notes "APK debug siap instal (Android 7.0+)." --latest
