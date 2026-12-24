@@ -2,6 +2,13 @@
 
 HP (otak) -- USB OTG --> Arduino Nano --> driver motor L298N --> 2 motor mobil RC
 
+## 0. Tampilan utama (WebRTC + PeerJS)
+Aplikasi kini membuka `app/src/main/assets/web/index.html` (PeerJS lokal, tanpa CDN). Satu aplikasi, dua peran: **HP robot** (dipasang di mobil, motor via USB OTG) dan **HP pengendali**.
+- Ikon gerigi (kiri atas) = Pengaturan: penyedia sambungan, host server sinyal sendiri, TURN, kamera awal, parameter motor.
+- Penyedia baru (mis. Tailscale native) cukup ditambah di objek `PROVIDERS` pada `index.html`.
+- Tailscale sementara: jalankan `npx peer --port 9000` di PC yang ada di Tailscale, isi Host = IP Tailscale-nya, Port 9000, TLS mati.
+- Gemini dan ikuti-wajah masih ada di "Mode native lama" (Pengaturan).
+
 ## 1. Belanja (murah)
 
 | Barang | Catatan |
