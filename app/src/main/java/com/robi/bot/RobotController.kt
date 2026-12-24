@@ -281,6 +281,7 @@ class RobotController(
     private fun askGemini(t: String) {
         scope.launch {
             face.emotion = Emotion.THINKING
+            face.showCaption("Berpikir\u2026", 20_000)
             val needsEyes = Regex("lihat|apa ini|apa itu|baca|warna|di depan|ada apa|kamera").containsMatchIn(t)
             val r = gemini.ask(t, if (needsEyes) vision.snapshot() else null)
             say(r.say, emotionOf(r.emotion))
@@ -393,6 +394,20 @@ class RobotController(
 
     fun toggleSurveillance() = applySurveillance(!surveillance)
 
+    /** Uji Gemini langsung dan tampilkan status asli (model yang dipakai atau kode error). */
+    fun testAi(show: (String) -> Unit) {
+        scope.launch {
+            face.showCaption("Menguji Gemini\u2026", 20_000)
+            val r = gemini.ask("Halo, perkenalkan dirimu dalam satu kalimat.")
+            show("Status: ${gemini.lastStatus}\n\nBalasan: ${r.say}")
+            say(r.say, emotionOf(r.emotion))
+        }
+    }
+
+    fun testVoice() {
+        say("Halo, ini tes suara. Kalau kamu mendengar ini, speaker berfungsi.", Emotion.HAPPY)
+    }
+
     fun testMotors() {
         scope.launch {
             say("Tes motor.", Emotion.THINKING)
@@ -502,6 +517,8 @@ class RobotController(
         sb.append("  CAM ").append(if (vision.running) "●" else "○")
         sb.append("\nJARAK ").append(d).append("  BAT ").append(batteryPct()).append("%")
         sb.append("\nMODE ").append(mode())
+        sb.append("\nAI: ").append(gemini.lastStatus.take(44))
+        sb.append("\nSUARA: ").append(voice.ttsNote)
         if (serverRunning) sb.append("\nWEB ").append(serverAddress())
         return sb.toString()
     }

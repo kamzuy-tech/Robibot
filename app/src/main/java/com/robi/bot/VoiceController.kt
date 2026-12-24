@@ -25,15 +25,29 @@ class VoiceController(
     private var listening = false
     private var speaking = false
     private var pendingDone: (() -> Unit)? = null
+    private var ttsFailed = false
+    private var watchdog: Runnable? = null
+
+    /** Status mesin suara untuk ditampilkan di HUD. */
+    @Volatile var ttsNote = "memuat"
 
     /** true = terus mendengarkan (mode wake word) */
     var continuous = false
 
     fun init() {
         tts = TextToSpeech(ctx) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+            if (status != TextToSpeech.SUCCESS) {
+                ttsFailed = true
+                ttsNote = "TTS gagal"
+            } else {
                 val t = tts ?: return@TextToSpeech
-                t.setLanguage(Locale("id", "ID"))
+                val r = t.setLanguage(Locale("id", "ID"))
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ttsNote = "tanpa suara ID"
+                    t.setLanguage(Locale.getDefault())
+                } else {
+                    ttsNote = "ok"
+                }
                 t.setPitch(1.2f)
                 t.setSpeechRate(1.05f)
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -48,6 +62,8 @@ class VoiceController(
     }
 
     private fun finishSpeaking() {
+        watchdog?.let { main.removeCallbacks(it) }
+        watchdog = null
         speaking = false
         val d = pendingDone
         pendingDone = null
@@ -56,18 +72,30 @@ class VoiceController(
     }
 
     fun speak(text: String, done: (() -> Unit)? = null) {
-        main.post {
-            stopListeningInternal()
-            val t = tts
-            if (!ttsReady || t == null) {
-                // tanpa suara: tetap selesaikan alur
-                main.postDelayed({ done?.invoke(); if (continuous) startListening(350) }, 1200)
-                return@post
+        main.post { speakNow(text, done, 0) }
+    }
+
+    private fun speakNow(text: String, done: (() -> Unit)?, tries: Int) {
+        stopListeningInternal()
+        val t = tts
+        if (!ttsReady || t == null) {
+            // mesin suara belum siap: tunggu sebentar, jangan langsung dilewati
+            if (!ttsFailed && tries < 8) {
+                main.postDelayed({ speakNow(text, done, tries + 1) }, 400)
+                return
             }
-            speaking = true
-            pendingDone = done
-            t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime())
+            // tanpa suara: tetap selesaikan alur
+            main.postDelayed({ done?.invoke(); if (continuous) startListening(350) }, 1200)
+            return
         }
+        speaking = true
+        pendingDone = done
+        // pengaman: jika TTS tidak pernah melapor selesai, jangan biarkan robot "bisu" selamanya
+        watchdog?.let { main.removeCallbacks(it) }
+        val w = Runnable { if (speaking) finishSpeaking() }
+        watchdog = w
+        main.postDelayed(w, 4000L + text.length * 90L)
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime())
     }
 
     fun startListening(delayMs: Long = 0) {

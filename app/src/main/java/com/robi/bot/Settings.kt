@@ -12,9 +12,10 @@ class Settings(ctx: Context) {
         get() = str("api_key", "")
         set(v) { p.edit().putString("api_key", v.trim()).apply() }
 
+    /** Kosong = otomatis (dipilih dari daftar model milik kunci API). Kunci baru "model2" agar nilai lama terbuang. */
     var model: String
-        get() = str("model", "gemini-2.5-flash")
-        set(v) { p.edit().putString("model", v.trim().ifEmpty { "gemini-2.5-flash" }).apply() }
+        get() = str("model2", "")
+        set(v) { p.edit().putString("model2", v.trim()).apply() }
 
     var ownerName: String
         get() = str("owner", "Bos")

@@ -114,6 +114,8 @@ class MainActivity : AppCompatActivity() {
             if (ctl.surveillance) "Pengawasan: matikan" else "Pengawasan: nyalakan",
             if (st.alwaysListen) "Dengar terus: matikan" else "Dengar terus (panggil \"${st.wakeWord}\"): nyalakan",
             "Tes motor",
+            "Tes AI (Gemini)",
+            "Tes suara",
             "Alamat web & PIN",
             "Pengaturan",
             "Keluar"
@@ -126,9 +128,17 @@ class MainActivity : AppCompatActivity() {
                     1 -> ctl.toggleSurveillance()
                     2 -> ctl.setAlwaysListen(!st.alwaysListen)
                     3 -> ctl.testMotors()
-                    4 -> showWebInfo()
-                    5 -> showSettings()
-                    6 -> finishAndRemoveTask()
+                    4 -> ctl.testAi { msg ->
+                        AlertDialog.Builder(this)
+                            .setTitle("Tes AI")
+                            .setMessage(msg)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    5 -> ctl.testVoice()
+                    6 -> showWebInfo()
+                    7 -> showSettings()
+                    8 -> finishAndRemoveTask()
                 }
             }
             .show()
@@ -177,7 +187,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val key = field("Gemini API key (gratis di aistudio.google.com)", st.apiKey)
-        val model = field("Model Gemini", st.model)
+        val model = field("Model Gemini (kosongkan = otomatis, disarankan)", st.model)
         val owner = field("Nama pemilik", st.ownerName)
         val robot = field("Nama robot", st.robotName)
         val wake = field("Kata panggil (wake word)", st.wakeWord)
