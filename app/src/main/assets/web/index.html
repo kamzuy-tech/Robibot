@@ -82,6 +82,7 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 <small id="s_usbst"></small>
 <button id="s_legacy">Mode native lama (Gemini, ikuti wajah)</button>
 </div>
+<h3>Log sambungan</h3><pre id="s_log" style="font-size:10px;white-space:pre-wrap;user-select:text;-webkit-user-select:text;max-height:140px;overflow:auto;margin:0;background:#060e1a;padding:8px;border-radius:10px"></pre>
 <div class="btns" style="margin-top:8px"><button id="s_save" aria-pressed="true">Simpan</button><button id="s_close">Tutup</button></div>
 <div class="btns"><button id="s_reset">Pulihkan bawaan</button><button id="s_role" hidden>Ganti peran</button></div>
 <div class="btns"><button id="s_exit" hidden>Keluar aplikasi</button></div>
@@ -110,6 +111,9 @@ let cfg={...DEF};try{cfg={...DEF,...JSON.parse(localStorage.getItem('robi.cfg')|
 const makePeer=id=>(PROVIDERS[cfg.provider]&&PROVIDERS[cfg.provider].ready?PROVIDERS[cfg.provider]:PROVIDERS.peerjs).make(id,cfg);
 const store=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
 const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const LOG=[];let lastErr='';
+function log(m){LOG.push(new Date().toLocaleTimeString()+' '+m);if(LOG.length>40)LOG.shift();const e=$('s_log');if(e)e.textContent=LOG.join('\n')}
+window.addEventListener('error',e=>log('JS: '+e.message));
 const errMsg=e=>({'peer-unavailable':'Robot belum online (cek kode)','network':'Tidak ada internet / server sinyal tak terjangkau','server-error':'Server sinyal bermasalah','socket-error':'Server sinyal terputus','socket-closed':'Server sinyal terputus','unavailable-id':'Kode sedang terpakai','webrtc':'Gangguan WebRTC','browser-incompatible':'Peramban tidak didukung'}[e.type]||('Gangguan: '+e.type));
 
 /* ===== STATE ===== */
@@ -142,11 +146,12 @@ function mouth(stream){const tok=++mTok;if(mCtx)mCtx.close().catch(()=>{});
   dots.forEach((d,i)=>{d.style.opacity=.25+v*.75;d.style.scale=1+v*(i===1?.8:.4)});requestAnimationFrame(loop)})()}
 function botPeer(){
  peer=makePeer('robi-'+botCode);const p=peer;
- p.on('open',()=>{botSt='Menunggu pengendali';motor(0,0)});
- p.on('error',e=>{botSt=errMsg(e);showInfo();
+ log('bot: membuka robi-'+botCode+' host='+(cfg.host||'awan PeerJS'));setTimeout(()=>{if(p===peer&&!p.open)log('bot: belum terbuka setelah 12 dtk (internet/server sinyal?)')},12000);
+ p.on('open',id=>{log('bot: terdaftar '+id);lastErr='';botSt='Menunggu pengendali';motor(0,0)});
+ p.on('error',e=>{lastErr=e.type;log('bot error: '+e.type+' '+(e.message||''));botSt=errMsg(e)+' ['+e.type+']';showInfo();
   if(e.type==='unavailable-id'){p.destroy();setTimeout(botPeer,4000)}
   else if(['network','server-error','socket-error','socket-closed'].includes(e.type))setTimeout(()=>{if(p===peer&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(_){}},3000)});
- p.on('disconnected',()=>{botSt='Server sinyal putus, mencoba lagi…';showInfo();setTimeout(()=>{if(p===peer&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(_){}},2000)});
+ p.on('disconnected',()=>{log('bot: terputus dari server sinyal');botSt='Server sinyal putus'+(lastErr?' ['+lastErr+']':'')+', mencoba lagi…';showInfo();setTimeout(()=>{if(p===peer&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(_){}},2000)});
  p.on('connection',c=>{
   if(conn&&conn.open){c.on('open',()=>c.close());return}
   conn=c;
@@ -197,9 +202,10 @@ $('asCtrl').onclick=async()=>{const code=$('code').value.trim().toLowerCase().re
  store('robi.ctrl',code);role='ctrl';my=cfg.startCam;$('pick').hidden=true;$('ctrl').hidden=false;$('s_role').hidden=false;tracks();
  const id='robi-'+code;
  peer=makePeer();
- peer.on('error',e=>{setSt(errMsg(e));if(e.type!=='browser-incompatible')ctrlRetry(id)});
- peer.on('disconnected',()=>{setSt('Server sinyal putus…');ctrlRetry(id)});
- peer.on('open',()=>ctrlLink(id));
+ peer.on('error',e=>{lastErr=e.type;log('ctrl error: '+e.type+' '+(e.message||''));setSt(errMsg(e)+' ['+e.type+']');if(e.type!=='browser-incompatible')ctrlRetry(id)});
+ peer.on('disconnected',()=>{log('ctrl: terputus dari server sinyal');setSt('Server sinyal putus'+(lastErr?' ['+lastErr+']':'')+'…');ctrlRetry(id)});
+ peer.on('open',pid=>{log('ctrl: terdaftar '+pid+', menyambung ke '+id);lastErr='';ctrlLink(id)});
+ setTimeout(()=>{if(!peer.open)log('ctrl: belum terbuka setelah 12 dtk (internet/server sinyal?)')},12000);
  setInterval(()=>send({t:'batt?'}),5000);
  setInterval(()=>send({t:'drive',x,y,speed:+$('speed').value}),150)};
 all('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;all('[data-mode]').forEach(o=>o.setAttribute('aria-pressed',o===b));send({t:'mode',mode});tracks()});
@@ -232,7 +238,7 @@ sel.onchange=()=>$('s_pnote').textContent=PROVIDERS[sel.value].note||'';
 $('s_max').oninput=e=>$('v_max').textContent=e.target.value;$('s_min').oninput=e=>$('v_min').textContent=e.target.value;
 if(N){$('s_native').hidden=false;$('s_exit').hidden=false;
  try{ncfg={...ncfg,...JSON.parse(N.getCfg())};usb=!!N.usbOk()}catch(e){}}
-$('gear').onclick=()=>{fill();$('set').hidden=false;if(N)$('s_usbst').textContent='USB: '+(usb?'tersambung ke Arduino':'belum tersambung')};
+$('gear').onclick=()=>{fill();$('s_log').textContent=LOG.join('\n');$('set').hidden=false;if(N)$('s_usbst').textContent='USB: '+(usb?'tersambung ke Arduino':'belum tersambung')};
 $('s_close').onclick=()=>$('set').hidden=true;
 $('s_save').onclick=()=>{
  cfg={provider:sel.value,host:$('s_host').value.trim(),port:$('s_port').value.trim(),path:$('s_path').value.trim()||'/',secure:$('s_secure').checked,
