@@ -48,7 +48,7 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 </div>
 <div id="badge"><span id="status">Menyambungkan…</span> · <span id="batt">Baterai robot –</span></div>
 <div class="ui" style="left:12px;bottom:70px;width:calc(100% - 180px)">
-<select id="mood" aria-label="Ekspresi"><option>netral</option><option>senang</option><option>sedih</option><option>marah</option></select>
+<select id="mood" aria-label="Ekspresi"><option>netral</option><option>senang</option><option>sedih</option><option>marah</option><option>kaget</option><option>cinta</option><option>kedip</option><option>bingung</option><option>ngantuk</option><option>pusing</option><option>pesta</option></select>
 <button id="follow" disabled>Ikuti (belum aktif)</button><button id="stop">STOP</button><button id="ptt">Tahan bicara</button></div>
 <div class="ui" style="left:12px;bottom:12px;width:calc(100% - 180px)">
 <label>Kecepatan <input id="speed" type="range" min="20" max="100" value="60" style="width:110px;padding:0;vertical-align:middle"></label>
@@ -65,7 +65,8 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 <label>Port<input id="s_port" inputmode="numeric" placeholder="443 (https) / 9000"></label>
 <label>Path<input id="s_path" placeholder="/" autocapitalize="none"></label>
 <label class="row"><input type="checkbox" id="s_secure"> Pakai TLS (https/wss)</label>
-<label>TURN (opsional, untuk jaringan yang sulit)<input id="s_turn" placeholder="turn:host:3478" autocapitalize="none"></label>
+<label>TURN (untuk beda jaringan, mis. Wi-Fi vs 4G; boleh beberapa, pisah koma)<input id="s_turn" placeholder="turn:host:3478, turns:host:443?transport=tcp" autocapitalize="none"></label>
+<label class="row"><input type="checkbox" id="s_relay"> Paksa lewat relay TURN (untuk uji)</label>
 <label>Pengguna TURN<input id="s_tuser" autocapitalize="none"></label>
 <label>Sandi TURN<input id="s_tcred" autocapitalize="none"></label>
 <small>Tailscale: jalankan server sinyal sendiri di PC/Raspberry yang ada di jaringan Tailscale (<code>npx peer --port 9000</code>), lalu isi Host dengan IP Tailscale-nya, Port 9000, Path <code>/</code>, TLS mati. Kedua HP harus memasang Tailscale.</small>
@@ -80,12 +81,12 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 <label class="row"><input type="checkbox" id="s_inv"> Balik arah maju/mundur</label>
 <div class="btns"><button id="s_test">Tes motor</button><button id="s_usb">Sambung USB</button></div>
 <small id="s_usbst"></small>
-<button id="s_legacy">Mode native lama (Gemini, ikuti wajah)</button>
+<button id="s_legacy" hidden>Mode native lama (Gemini, ikuti wajah)</button>
 </div>
 <h3>Log sambungan</h3><pre id="s_log" style="font-size:10px;white-space:pre-wrap;user-select:text;-webkit-user-select:text;max-height:140px;overflow:auto;margin:0;background:#060e1a;padding:8px;border-radius:10px"></pre>
 <div class="btns" style="margin-top:8px"><button id="s_save" aria-pressed="true">Simpan</button><button id="s_close">Tutup</button></div>
 <div class="btns"><button id="s_reset">Pulihkan bawaan</button><button id="s_role" hidden>Ganti peran</button></div>
-<div class="btns"><button id="s_exit" hidden>Keluar aplikasi</button></div>
+<div class="btns"><button id="s_exit" hidden>Keluar dari mode ini</button></div>
 </div></div>
 
 <script>
@@ -101,12 +102,13 @@ const PROVIDERS={
   note:'Server sinyal awan PeerJS bawaan atau server PeerJS milik sendiri (isi Host).',
   make(id,c){const o={debug:0};
    if(c.host){o.host=c.host;o.secure=!!c.secure;o.port=+c.port||(c.secure?443:80);o.path=c.path||'/'}
-   if(c.turnUrl)o.config={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:c.turnUrl,username:c.turnUser,credential:c.turnCred}]};
+   if(c.turnUrl)o.config={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:c.turnUrl.split(/[\s,]+/).filter(Boolean),username:c.turnUser,credential:c.turnCred}]};
+   if(c.turnUrl&&c.relay){o.config=o.config||{};o.config.iceTransportPolicy='relay'}
    return id?new Peer(id,o):new Peer(o)}},
  tailscale:{label:'Tailscale (segera hadir)',ready:false,
   note:'Belum ada. Sementara, pakai PeerJS dengan Host = IP Tailscale server sinyal Anda.'}
 };
-const DEF={provider:'peerjs',host:'',port:'',path:'/',secure:true,turnUrl:'',turnUser:'',turnCred:'',startCam:'user',fwd:true};
+const DEF={relay:false,provider:'peerjs',host:'',port:'',path:'/',secure:true,turnUrl:'',turnUser:'',turnCred:'',startCam:'user',fwd:true};
 let cfg={...DEF};try{cfg={...DEF,...JSON.parse(localStorage.getItem('robi.cfg')||'{}')}}catch(e){}
 const makePeer=id=>(PROVIDERS[cfg.provider]&&PROVIDERS[cfg.provider].ready?PROVIDERS[cfg.provider]:PROVIDERS.peerjs).make(id,cfg);
 const store=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
@@ -128,7 +130,12 @@ async function swap(f){ // ganti kamera tanpa memutus panggilan
 window.onUsb=v=>{usb=!!v;showInfo();const e=$('s_usbst');if(e)e.textContent='USB: '+(usb?'tersambung ke Arduino':'belum tersambung')};
 
 /* ===== ROBOT ===== */
-let botSt='Menyambungkan…',motorTxt='',botCode='';
+let botSt='Menyambungkan…',motorTxt='',botCode='',botMode='tele';
+// Ekspresi dari pengendali -> gerakan mata Orbit (nama kosong = netral; hanya di aplikasi Orbit)
+const MOOD={netral:'',senang:'happy',sedih:'sad',marah:'angry',kaget:'surprised',cinta:'love',kedip:'wink',bingung:'curious',ngantuk:'yawn',pusing:'dizzy',pesta:'celebrate'};
+const orbitEyes=()=>!!(N&&typeof N.eyes==='function');
+// Mata Orbit tampil saat robot mengawasi atau menunggu; video pengendali tampil saat telepresence
+function syncEyes(){if(!orbitEyes()||role!=='bot')return;const faceOn=!$('face').hidden&&botMode==='tele';try{N.eyes(!faceOn)}catch(e){}}
 function showInfo(){if(role!=='bot')return;$('info').textContent='Kode: '+botCode+' | '+botSt+(N?' | USB: '+(usb?'ok':'belum'):'')+motorTxt}
 function motor(l,r){moving=!!(l||r);if(N)try{N.motor(l,r)}catch(e){}
  motorTxt=' | Motor '+l+', '+r;showInfo()}
@@ -136,14 +143,22 @@ function drive(d){let f=+d.y||0;const t=+d.x||0;
  const camDepan=(cam==='user')===!!cfg.fwd;
  if(!camDepan)f=-f; // hanya maju/mundur dibalik; arah putar tetap
  const c=v=>Math.round(Math.max(-1,Math.min(1,v))*(+d.speed||0));motor(c(f+t),c(f-t))}
+function logRoute(c,tag){const pc=c&&c.peerConnection;if(!pc)return;
+ pc.addEventListener('iceconnectionstatechange',()=>{log(tag+' ICE: '+pc.iceConnectionState);
+  if(pc.iceConnectionState==='connected'||pc.iceConnectionState==='completed')pc.getStats().then(r=>{let loc={},rem={},pair;
+   r.forEach(v=>{if(v.type==='local-candidate')loc[v.id]=v;if(v.type==='remote-candidate')rem[v.id]=v;if(v.type==='transport'&&v.selectedCandidatePairId)pair=v.selectedCandidatePairId});
+   r.forEach(v=>{if(v.type==='candidate-pair'&&(v.id===pair||v.selected||v.nominated&&v.state==='succeeded')){const a=loc[v.localCandidateId],b=rem[v.remoteCandidateId];if(a&&b)log(tag+' jalur: '+a.candidateType+' -> '+b.candidateType+(a.candidateType==='relay'||b.candidateType==='relay'?' (RELAY)':''))}})}).catch(()=>{})})}
 let mTok=0,mCtx;
 function mouth(stream){const tok=++mTok;if(mCtx)mCtx.close().catch(()=>{});
  const a=mCtx=new AudioContext(),n=a.createAnalyser();n.fftSize=256;a.resume().catch(()=>{});
  a.createMediaStreamSource(stream).connect(n);
  const b=new Uint8Array(n.fftSize),dots=all('#mouth i');
+ let tk=0;
  (function loop(){if(tok!==mTok)return;n.getByteTimeDomainData(b);
   const v=Math.min(1,b.reduce((s,q)=>s+Math.abs(q-128),0)/b.length/12);
-  dots.forEach((d,i)=>{d.style.opacity=.25+v*.75;d.style.scale=1+v*(i===1?.8:.4)});requestAnimationFrame(loop)})()}
+  dots.forEach((d,i)=>{d.style.opacity=.25+v*.75;d.style.scale=1+v*(i===1?.8:.4)});
+  if(orbitEyes()&&++tk%4===0)try{N.talk(v)}catch(e){}
+  requestAnimationFrame(loop)})()}
 function botPeer(){
  peer=makePeer('robi-'+botCode);const p=peer;
  log('bot: membuka robi-'+botCode+' host='+(cfg.host||'awan PeerJS'));setTimeout(()=>{if(p===peer&&!p.open)log('bot: belum terbuka setelah 12 dtk (internet/server sinyal?)')},12000);
@@ -162,20 +177,20 @@ function botPeer(){
     if(!(v>=0)&&navigator.getBattery){try{v=Math.round((await navigator.getBattery()).level*100)}catch(e){}}
     if(v>=0)c.send({t:'batt',v})}
    else if(d.t==='cam'){motor(0,0);try{await swap(d.cam);cam=d.cam}catch(e){}c.send({t:'state',cam})}
-   else if(d.t==='mode'){$('face').style.opacity=d.mode==='tele'?1:0}
-   else if(d.t==='mood'&&['netral','senang','sedih','marah'].includes(d.mood))$('eyes').className=d.mood});
-  c.on('close',()=>{if(conn===c){conn=null;motor(0,0);$('face').hidden=true;botSt='Menunggu pengendali';showInfo()}})});
+   else if(d.t==='mode'){botMode=d.mode;$('face').style.opacity=d.mode==='tele'?1:0;syncEyes()}
+   else if(d.t==='mood'&&d.mood in MOOD){$('eyes').className=d.mood;if(orbitEyes())try{N.mood(MOOD[d.mood])}catch(e){}}});
+  c.on('close',()=>{if(conn===c){conn=null;motor(0,0);$('face').hidden=true;botMode='tele';botSt='Menunggu pengendali';showInfo();syncEyes()}})});
  p.on('call',c=>{if(!conn||c.peer!==conn.peer)return c.close();
   if(call)try{call.close()}catch(e){}
-  call=c;c.answer(local);let first=true;
-  c.on('stream',s=>{if(!first)return;first=false;$('face').srcObject=s;$('face').hidden=false;$('face').play().catch(()=>{});mouth(s)});
-  c.on('close',()=>{if(call===c){call=null;$('face').hidden=true}})})}
+  call=c;c.answer(local);logRoute(c,'bot');let first=true;
+  c.on('stream',s=>{if(!first)return;first=false;$('face').srcObject=s;$('face').hidden=false;$('face').play().catch(()=>{});mouth(s);syncEyes()});
+  c.on('close',()=>{if(call===c){call=null;$('face').hidden=true;syncEyes()}})})}
 $('asBot').onclick=async()=>{try{local=await media(cfg.startCam)}catch(e){return alert('Izinkan kamera dan mikrofon')}
  role='bot';cam=cfg.startCam;$('pick').hidden=true;$('bot').hidden=false;$('s_role').hidden=false;
  navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});
  let code=load('robi.code');
  if(!/^[a-z2-9]{8}$/.test(code||'')){code=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'abcdefghjkmnpqrstuvwxyz23456789'[n%31]).join('');store('robi.code',code)}
- botCode=code;showInfo();botPeer();
+ botCode=code;showInfo();botPeer();syncEyes();
  setInterval(()=>{if(moving&&Date.now()-last>600)motor(0,0)},200)}; // failsafe
 
 /* ===== PENGENDALI ===== */
@@ -189,7 +204,7 @@ function ctrlLink(id){
  if(call)try{call.close()}catch(e){}
  const c=conn=peer.connect(id,{reliable:true});
  c.on('open',()=>{setSt('Tersambung');send({t:'mode',mode});
-  const k=call=peer.call(id,local);k.on('stream',s=>{$('view').srcObject=s;$('view').play().catch(()=>{})})});
+  const k=call=peer.call(id,local);logRoute(k,'ctrl');k.on('stream',s=>{$('view').srcObject=s;$('view').play().catch(()=>{})})});
  c.on('data',d=>{
   if(d.t==='batt'){$('batt').textContent='Baterai robot '+d.v+'%';$('batt').style.color=d.v<=20?'#ff6b7a':''}
   else if(d.t==='state'&&d.cam){cam=d.cam;$('rcam').textContent='Kamera robot: '+(cam==='user'?'depan':'belakang')}});
@@ -230,19 +245,19 @@ Object.entries(PROVIDERS).forEach(([k,v])=>{const o=document.createElement('opti
 let ncfg={maxSpeed:200,minPwm:0,swap:false,invert:false};
 function fill(){const c=cfg;sel.value=PROVIDERS[c.provider]&&PROVIDERS[c.provider].ready?c.provider:'peerjs';
  $('s_host').value=c.host;$('s_port').value=c.port;$('s_path').value=c.path;$('s_secure').checked=!!c.secure;
- $('s_turn').value=c.turnUrl;$('s_tuser').value=c.turnUser;$('s_tcred').value=c.turnCred;$('s_cam').value=c.startCam;$('s_fwd').checked=!!c.fwd;
+ $('s_turn').value=c.turnUrl;$('s_relay').checked=!!c.relay;$('s_tuser').value=c.turnUser;$('s_tcred').value=c.turnCred;$('s_cam').value=c.startCam;$('s_fwd').checked=!!c.fwd;
  $('s_pnote').textContent=PROVIDERS[sel.value].note||'';
  $('s_max').value=ncfg.maxSpeed;$('s_min').value=ncfg.minPwm;$('s_swap').checked=!!ncfg.swap;$('s_inv').checked=!!ncfg.invert;
  $('v_max').textContent=ncfg.maxSpeed;$('v_min').textContent=ncfg.minPwm}
 sel.onchange=()=>$('s_pnote').textContent=PROVIDERS[sel.value].note||'';
 $('s_max').oninput=e=>$('v_max').textContent=e.target.value;$('s_min').oninput=e=>$('v_min').textContent=e.target.value;
-if(N){$('s_native').hidden=false;$('s_exit').hidden=false;
+if(N){$('s_native').hidden=false;$('s_exit').hidden=false;if(typeof N.openLegacy==='function')$('s_legacy').hidden=false;
  try{ncfg={...ncfg,...JSON.parse(N.getCfg())};usb=!!N.usbOk()}catch(e){}}
 $('gear').onclick=()=>{fill();$('s_log').textContent=LOG.join('\n');$('set').hidden=false;if(N)$('s_usbst').textContent='USB: '+(usb?'tersambung ke Arduino':'belum tersambung')};
 $('s_close').onclick=()=>$('set').hidden=true;
 $('s_save').onclick=()=>{
  cfg={provider:sel.value,host:$('s_host').value.trim(),port:$('s_port').value.trim(),path:$('s_path').value.trim()||'/',secure:$('s_secure').checked,
-  turnUrl:$('s_turn').value.trim(),turnUser:$('s_tuser').value.trim(),turnCred:$('s_tcred').value.trim(),startCam:$('s_cam').value,fwd:$('s_fwd').checked};
+  turnUrl:$('s_turn').value.trim(),relay:$('s_relay').checked,turnUser:$('s_tuser').value.trim(),turnCred:$('s_tcred').value.trim(),startCam:$('s_cam').value,fwd:$('s_fwd').checked};
  store('robi.cfg',JSON.stringify(cfg));
  if(N){ncfg={maxSpeed:+$('s_max').value,minPwm:+$('s_min').value,swap:$('s_swap').checked,invert:$('s_inv').checked};try{N.setCfg(JSON.stringify(ncfg))}catch(e){}}
  location.reload()};
