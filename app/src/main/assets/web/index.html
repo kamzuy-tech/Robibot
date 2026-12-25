@@ -269,5 +269,7 @@ $('s_legacy').onclick=()=>{try{N.openLegacy()}catch(e){}};
 $('s_exit').onclick=()=>{try{N.exitApp()}catch(e){}};
 $('fwd').checked=!!cfg.fwd;$('fwd').onchange=e=>{cfg.fwd=e.target.checked;store('robi.cfg',JSON.stringify(cfg))};
 const lc=load('robi.ctrl');if(lc)$('code').value=lc;
+// Dibuka dari Orbit lewat "buka surveillance": langsung jadi robot
+if(N&&typeof N.startRole==='function'&&N.startRole()==='bot')setTimeout(()=>$('asBot').click(),300);
 window.addEventListener('pagehide',()=>{if(N)try{N.motor(0,0)}catch(e){}});
 </script></body></html>
