@@ -19,6 +19,8 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 .eye{width:36vmin;height:44vmin;border-radius:12vmin;background:#00e5ff;box-shadow:0 0 40px #00e5ff88;transition:.2s}
 .senang .eye{height:24vmin;border-radius:50% 50% 12% 12%/90% 90% 12% 12%}.sedih .eye{height:24vmin;translate:0 8vmin}.sedih .eye:first-child,.marah .eye:last-child{rotate:-18deg}.sedih .eye:last-child,.marah .eye:first-child{rotate:18deg}.marah .eye{height:24vmin;background:#ff5a3c}
 #mouth{position:absolute;bottom:9vmin;width:100%;display:flex;gap:16px;justify-content:center}#mouth i{width:14px;height:14px;border-radius:50%;background:#00e5ff;opacity:.25}
+#pip,#cpip{position:absolute;inset:auto;left:12px;top:92px;width:min(30vw,230px);height:auto;aspect-ratio:16/9;border:2px solid #00e5ff;border-radius:12px;z-index:2;object-fit:cover;background:#000}
+#cmain{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 #gear{position:fixed;top:4px;left:6px;z-index:5;width:38px;height:38px;padding:0;font-size:18px;line-height:1;opacity:.75}
 #set{position:fixed;inset:0;z-index:9;background:#02060bf2;overflow:auto;padding:14px}
 #set .card{width:min(440px,100%);margin:0 auto;display:flex;flex-direction:column;gap:8px}
@@ -42,7 +44,7 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 </div>
 
 <div id="ctrl" hidden>
-<video id="view" autoplay playsinline></video>
+<video id="view" autoplay playsinline></video><canvas id="cmain" hidden></canvas><video id="pip" autoplay playsinline muted hidden></video><canvas id="cpip" hidden></canvas>
 <div class="ui" style="top:34px;left:8px;right:8px;justify-content:center">
 <button data-mode="tele" aria-pressed="true">Telepresence</button><button data-mode="spy">Pengawasan</button>
 <button id="rcam">Kamera robot: depan</button><button id="mcam">Balik kamera saya</button><button id="mic" aria-pressed="true">Mik</button>
@@ -125,11 +127,11 @@ class MConn extends Em{
  _rx(d){this._alive=Date.now();if(d&&d.t==='~'){if(!d.r)this.send({t:'~',r:1});return}this.emit('data',d)}
  close(){if(this.closed)return;this.p._to(this.peer,{type:'bye'},1);this._close()}
  _close(){if(this.closed)return;const was=this.open;this.open=false;this._drop();
-  const k=this.p.calls.get(this.peer);if(k)k.close();if(was)this.emit('close')}}
+  [...this.p.calls.values()].filter(k=>k.peer===this.peer).forEach(k=>k.close());if(was)this.emit('close')}}
 class MCall extends Em{
- constructor(p,id,out,sid){super();this.p=p;this.peer=id;this.out=out;this.sid=sid;this.closed=false;this.cand=[];this.stream=null;this._sent=false;this._ready=false;
+ constructor(p,id,out,sid,tag){super();this.p=p;this.peer=id;this.out=out;this.sid=sid;this.tag=tag||'';this.key=id+(tag?'#'+tag:'');this.closed=false;this.cand=[];this.stream=null;this._sent=false;this._ready=false;
   const pc=this.peerConnection=new RTCPeerConnection(p.ice);
-  pc.onicecandidate=e=>{if(e.candidate)p._to(id,{type:'ice',sid,c:e.candidate.toJSON()},1)};
+  pc.onicecandidate=e=>{if(e.candidate)p._to(id,{type:'ice',sid,tag:this.tag,c:e.candidate.toJSON()},1)};
   pc.ontrack=e=>{this.stream=e.streams[0]||new MediaStream([e.track]);this._tryStream()};
   pc.ondatachannel=e=>this._dc(e.channel);
   pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'||pc.connectionState==='closed')this.close()};
@@ -141,22 +143,22 @@ class MCall extends Em{
   if(ch.readyState==='open')ch.onopen()}
  _tryStream(){if(this.stream&&this._ready&&!this._sent){this._sent=true;this.emit('stream',this.stream)}}
  start(stream){const pc=this.peerConnection;
-  try{stream.getTracks().forEach(t=>pc.addTrack(t,stream))}catch(e){log('addTrack: '+e.message)}
-  this._dc(pc.createDataChannel('ctl'));
-  pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>this.p._to(this.peer,{type:'offer',sid:this.sid,sdp:pc.localDescription.sdp},1)).catch(e=>log('offer: '+e.message));
+  try{if(stream)stream.getTracks().forEach(t=>pc.addTrack(t,stream));else pc.addTransceiver('video',{direction:'recvonly'})}catch(e){log('addTrack: '+e.message)}
+  if(!this.tag)this._dc(pc.createDataChannel('ctl'));
+  pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>this.p._to(this.peer,{type:'offer',sid:this.sid,tag:this.tag,sdp:pc.localDescription.sdp},1)).catch(e=>log('offer: '+e.message));
   setTimeout(()=>{this._ready=true;this._tryStream()},0)}
  async accept(m){const pc=this.peerConnection;
   try{await pc.setRemoteDescription({type:'offer',sdp:m.sdp});await this._flush();this.p.emit('call',this)}catch(e){log('accept: '+e.message)}}
  answer(stream){const pc=this.peerConnection;
   try{stream&&stream.getTracks().forEach(t=>pc.addTrack(t,stream))}catch(e){log('addTrack: '+e.message)}
-  pc.createAnswer().then(a=>pc.setLocalDescription(a)).then(()=>this.p._to(this.peer,{type:'answer',sid:this.sid,sdp:pc.localDescription.sdp},1)).catch(e=>log('answer: '+e.message));
+  pc.createAnswer().then(a=>pc.setLocalDescription(a)).then(()=>this.p._to(this.peer,{type:'answer',sid:this.sid,tag:this.tag,sdp:pc.localDescription.sdp},1)).catch(e=>log('answer: '+e.message));
   this._ready=true;setTimeout(()=>this._tryStream(),0)}
  async _flush(){const pc=this.peerConnection;for(const c of this.cand.splice(0))try{await pc.addIceCandidate(c)}catch(e){}}
  async _sig(m){const pc=this.peerConnection;
   try{if(m.type==='answer'){await pc.setRemoteDescription({type:'answer',sdp:m.sdp});await this._flush()}
    else if(m.type==='ice'){if(pc.remoteDescription)await pc.addIceCandidate(m.c);else this.cand.push(m.c)}}catch(e){log('sinyal: '+e.message)}}
  close(){if(this.closed)return;this.closed=true;clearTimeout(this._dt);try{this.peerConnection.close()}catch(e){}
-  if(this.p.calls.get(this.peer)===this)this.p.calls.delete(this.peer);this.emit('close')}}
+  if(this.p.calls.get(this.key)===this)this.p.calls.delete(this.key);this.emit('close')}}
 class MqttPeer extends Em{
  constructor(id,c){super();this.id=id||('c'+rnd(11));this.open=false;this.disconnected=true;this.destroyed=false;
   this.conns=new Map();this.calls=new Map();this._seen=[];this._pend={};this._cl=[];
@@ -179,10 +181,10 @@ class MqttPeer extends Em{
  _pub(topic,o,qos){o.mid=rnd(10);const s=JSON.stringify(o);this._cl.forEach(c=>{if(c._ok)try{c.publish(topic,s,{qos:qos|0})}catch(e){}})}
  _to(id,o,qos){o.from=this.id;this._pub('robi1/m/'+id,o,qos)}
  connect(id){const o=this.conns.get(id);if(o)o._drop();const c=new MConn(this,id,true);this.conns.set(id,c);return c}
- call(id,stream){const o=this.calls.get(id);if(o)o.close();const k=new MCall(this,id,true,rnd(6));this.calls.set(id,k);k.start(stream);return k}
+ call(id,stream,tag){const key=id+(tag?'#'+tag:'');const o=this.calls.get(key);if(o)o.close();const k=new MCall(this,id,true,rnd(6),tag);this.calls.set(key,k);k.start(stream);return k}
  _msg(buf){let m;try{m=JSON.parse(buf.toString())}catch(e){return}
   if(!m||!m.from||!m.mid||this._seen.includes(m.mid))return;this._seen.push(m.mid);if(this._seen.length>300)this._seen.shift();
-  const f=m.from;let c=this.conns.get(f),k=this.calls.get(f);
+  const f=m.from,ck=f+(m.tag?'#'+m.tag:'');let c=this.conns.get(f),k=this.calls.get(ck);
   if(m.type==='hello'){
    if(c&&!c.closed&&c.sid===m.sid){this._to(f,{type:'ack',sid:m.sid},1);return}
    if(c)c._close();c=new MConn(this,f,false);c.sid=m.sid;this.conns.set(f,c);
@@ -192,11 +194,11 @@ class MqttPeer extends Em{
   else if(m.type==='bye'){if(c)c._close()}
   else if(m.type==='offer'){
    if(k&&k.sid===m.sid)return;if(k)k.close();
-   k=new MCall(this,f,false,m.sid);this.calls.set(f,k);
-   const key=f+m.sid;if(this._pend[key]){k.cand.push(...this._pend[key]);delete this._pend[key]}k.accept(m)}
+   k=new MCall(this,f,false,m.sid,m.tag);this.calls.set(ck,k);
+   const key=ck+m.sid;if(this._pend[key]){k.cand.push(...this._pend[key]);delete this._pend[key]}k.accept(m)}
   else if(m.type==='answer'||m.type==='ice'){
    if(k&&k.sid===m.sid)k._sig(m);
-   else if(m.type==='ice'){const key=f+m.sid;(this._pend[key]=this._pend[key]||[]).push(m.c);const ks=Object.keys(this._pend);if(ks.length>20)delete this._pend[ks[0]]}}}
+   else if(m.type==='ice'){const key=ck+m.sid;(this._pend[key]=this._pend[key]||[]).push(m.c);const ks=Object.keys(this._pend);if(ks.length>20)delete this._pend[ks[0]]}}}
  destroy(){this.destroyed=true;this.conns.forEach(c=>c.close());this.calls.forEach(k=>k.close());
   this._cl.forEach(c=>{try{c.end(true)}catch(e){}});this.open=false;this.disconnected=true}}
 const PROVIDERS={
@@ -264,6 +266,43 @@ function mouth(stream){const tok=++mTok;if(mCtx)mCtx.close().catch(()=>{});
   dots.forEach((d,i)=>{d.style.opacity=.25+v*.75;d.style.scale=1+v*(i===1?.8:.4)});
   if(orbitEyes()&&++tk%4===0)try{N.talk(v)}catch(e){}
   requestAnimationFrame(loop)})()}
+/* Dua kamera robot sekaligus: coba benar-benar bersamaan (panggilan kedua 'aux'); kalau HP tidak bisa, bergantian cepat */
+let dual='',aux=null,auxCall=null,altT=0,altMain='user',altCur='user';
+const otherCam=f=>f==='user'?'environment':'user';
+function flows(t){return new Promise(res=>{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=new MediaStream([t]);
+ const end=Date.now()+2500;v.play().catch(()=>{});
+ (function chk(){if(v.videoWidth>0)setTimeout(()=>{const ok=t.readyState==='live'&&!t.muted;v.srcObject=null;res(ok)},700);
+  else if(Date.now()>end){v.srcObject=null;res(false)}else setTimeout(chk,150)})()})}
+let dualTok=0;
+async function dualStop(silent){dualTok++;return dualReset(silent)}
+async function dualReset(silent){clearTimeout(altT);const was=dual;dual='';
+ if(aux){aux.getTracks().forEach(t=>t.stop());aux=null}
+ if(auxCall){try{auxCall.close()}catch(e){}auxCall=null}
+ if(was==='alt'&&altCur!==cam){try{await swap(cam)}catch(e){}}
+ if(!silent&&was)send({t:'dual',state:'off'})}
+function altLoop(){clearTimeout(altT);if(dual!=='alt')return;
+ altT=setTimeout(async()=>{if(dual!=='alt')return;const nx=altCur===altMain?otherCam(altMain):altMain;
+  try{await swap(nx);altCur=nx;send({t:'alt',cam:nx})}catch(e){log('bot: ganti kamera gagal')}
+  altLoop()},altCur===altMain?3500:1300)}
+async function dualStart(main){
+ const tok=++dualTok,gone=()=>tok!==dualTok;
+ await dualReset(true);motor(0,0);if(gone())return;
+ try{if(cam!==main)await swap(main)}catch(e){}
+ if(gone())return;
+ cam=main;altMain=main;altCur=main;
+ try{
+  const a=await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:otherCam(main)}},audio:false});
+  if(gone()){a.getTracks().forEach(t=>t.stop());return}
+  aux=a;
+  const ok=await flows(aux.getVideoTracks()[0])&&await flows(local.getVideoTracks()[0]);
+  if(gone())return;
+  if(ok){dual='live';log('bot: dua kamera sekaligus berhasil');send({t:'dual',state:'live',main});return}
+  log('bot: dua kamera sekaligus tidak didukung, bergantian')
+ }catch(e){log('bot: kamera kedua gagal ('+(e.name||e.message)+'), bergantian')}
+ if(aux){aux.getTracks().forEach(t=>t.stop());aux=null}
+ const lv=local.getVideoTracks()[0];if(!lv||lv.readyState!=='live'){try{await swap(main)}catch(e){}}
+ if(gone())return;
+ dual='alt';send({t:'dual',state:'alt',main});send({t:'alt',cam:main});altLoop()}
 function botPeer(){
  peer=makePeer('robi-'+botCode);const p=peer;
  log('bot: membuka robi-'+botCode+' via '+cfg.provider);setTimeout(()=>{if(p===peer&&!p.open)log('bot: belum terbuka setelah 12 dtk (internet/server sinyal?)')},12000);
@@ -281,11 +320,14 @@ function botPeer(){
    else if(d.t==='batt?'){let v=null;if(N)try{v=N.battery()}catch(e){}
     if(!(v>=0)&&navigator.getBattery){try{v=Math.round((await navigator.getBattery()).level*100)}catch(e){}}
     if(v>=0)c.send({t:'batt',v})}
-   else if(d.t==='cam'){motor(0,0);try{await swap(d.cam);cam=d.cam}catch(e){}c.send({t:'state',cam})}
+   else if(d.t==='cam'){motor(0,0);if(dual)await dualStop(true);try{await swap(d.cam);cam=d.cam}catch(e){}c.send({t:'state',cam})}
+   else if(d.t==='dual'){if(d.on)await dualStart(d.main==='environment'?'environment':'user');else await dualStop()}
    else if(d.t==='mode'){botMode=d.mode;$('face').style.opacity=d.mode==='tele'?1:0;syncEyes()}
    else if(d.t==='mood'&&d.mood in MOOD){$('eyes').className=d.mood;if(orbitEyes())try{N.mood(MOOD[d.mood])}catch(e){}}});
-  c.on('close',()=>{if(conn===c){conn=null;motor(0,0);$('face').hidden=true;botMode='tele';botSt='Menunggu pengendali';showInfo();syncEyes()}})});
+  c.on('close',()=>{if(conn===c){conn=null;dualStop(true);motor(0,0);$('face').hidden=true;botMode='tele';botSt='Menunggu pengendali';showInfo();syncEyes()}})});
  p.on('call',c=>{if(!conn||c.peer!==conn.peer)return c.close();
+  if(c.tag==='aux'){if(auxCall)try{auxCall.close()}catch(e){}
+   if(dual==='live'&&aux){auxCall=c;c.answer(aux);c.on('close',()=>{if(auxCall===c)auxCall=null})}else c.close();return}
   if(call)try{call.close()}catch(e){}
   call=c;c.answer(local);logRoute(c,'bot');let first=true;
   c.on('stream',s=>{if(!first)return;first=false;$('face').srcObject=s;$('face').hidden=false;$('face').play().catch(()=>{});mouth(s);syncEyes()});
@@ -306,12 +348,43 @@ function tracks(){if(!local)return;const v=local.getVideoTracks()[0],a=local.get
  if(v)v.enabled=mode==='tele';if(a)a.enabled=mode==='tele'?mic:talk;
  $('ptt').hidden=$('mood').hidden=$('follow').hidden=mode!=='spy';$('mic').hidden=$('mcam').hidden=mode!=='tele'}
 const setSt=t=>$('status').textContent=t;
+/* Tampilan dua kamera robot: kamera utama penuh + kotak kecil (PiP) */
+let camSel='user',dualMode='',bigCam='user',swapped=false,mainStream=null,pipStream=null,altActive='user',auxK=null,rafId=0;
+const camName=f=>f==='user'?'depan':'belakang';
+const rcamText=()=>'Kamera robot: '+(camSel==='both'?'depan+belakang':camName(camSel));
+function drawAlt(){rafId=0;if(dualMode!=='alt')return;const v=$('view');
+ if(v.videoWidth>0){const c=$(altActive===bigCam?'cmain':'cpip');if(c.width!==v.videoWidth/2|0){c.width=v.videoWidth/2|0;c.height=v.videoHeight/2|0}
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height)}
+ rafId=requestAnimationFrame(drawAlt)}
+function renderDual(){
+ if(dualMode==='live'){const big=swapped?pipStream:mainStream,small=swapped?mainStream:pipStream;
+  if(big&&$('view').srcObject!==big){$('view').srcObject=big;$('view').play().catch(()=>{})}
+  if(small){$('pip').srcObject=small;$('pip').hidden=false;$('pip').play().catch(()=>{})}}}
+function stopDualUi(){dualMode='';swapped=false;pipStream=null;cancelAnimationFrame(rafId);rafId=0;
+ if(auxK){try{auxK.close()}catch(e){}auxK=null}
+ $('pip').hidden=$('cpip').hidden=$('cmain').hidden=true;$('pip').srcObject=null;$('view').style.opacity='';
+ if(mainStream&&$('view').srcObject!==mainStream){$('view').srcObject=mainStream;$('view').play().catch(()=>{})}}
+function startAux(id){if(!(peer instanceof MqttPeer)){log('ctrl: kamera ganda sekaligus butuh penyedia MQTT');return}
+ if(auxK)try{auxK.close()}catch(e){}
+ const k=auxK=peer.call(id,null,'aux');k.on('stream',s=>{pipStream=s;renderDual()});k.on('close',()=>{if(auxK===k)auxK=null})}
+function onDual(d,id){
+ if(camSel!=='both'&&d.state!=='off')return;
+ if(d.state==='live')$('rcam').textContent=rcamText()+' (2 kamera)';else if(d.state==='alt')$('rcam').textContent=rcamText()+' (bergantian)';
+ if(d.state==='live'){dualMode='live';camMain=bigCam=d.main;swapped=false;renderDual();startAux(id)}
+ else if(d.state==='alt'){dualMode='alt';camMain=bigCam=d.main;altActive=d.main;swapped=false;$('view').style.opacity='0';$('cmain').hidden=$('cpip').hidden=false;
+  if(!rafId)rafId=requestAnimationFrame(drawAlt)}
+ else if(d.state==='off'&&camSel==='both'){stopDualUi()}}
+function swapPip(){if(!dualMode)return;
+ if(dualMode==='live'){swapped=!swapped;bigCam=swapped?otherCam(camMain):camMain;renderDual()}
+ else{bigCam=otherCam(bigCam)}
+ send({t:'dual',on:true,main:bigCam})}
+let camMain='user';
 let rt;
 function startCall(id){
  if(call)try{call.close()}catch(e){}
  const k=call=peer.call(id,local);logRoute(k,'ctrl');
  const vt=setTimeout(()=>{if(call===k&&!$('view').srcObject){setSt('Tersambung (kontrol saja, video belum tiba)');log('ctrl: video belum tiba setelah 15 dtk')}},15000);
- k.on('stream',s=>{clearTimeout(vt);setSt('Tersambung');$('view').srcObject=s;$('view').play().catch(()=>{})});
+ k.on('stream',s=>{clearTimeout(vt);setSt('Tersambung');mainStream=s;if(dualMode==='live')renderDual();else{$('view').srcObject=s;$('view').play().catch(()=>{})}});
  k.on('close',()=>{clearTimeout(vt);if(call===k&&conn&&conn.open&&peer&&!peer.destroyed)setTimeout(()=>{if(call===k&&conn&&conn.open)startCall(id)},2500)})}
 function ctrlLink(id){
  if(conn&&conn.open)return;
@@ -321,14 +394,16 @@ function ctrlLink(id){
  c.on('open',()=>{setSt('Tersambung, menunggu video…');send({t:'mode',mode});startCall(id)});
  c.on('data',d=>{
   if(d.t==='batt'){$('batt').textContent='Baterai robot '+d.v+'%';$('batt').style.color=d.v<=20?'#ff6b7a':''}
-  else if(d.t==='state'&&d.cam){cam=d.cam;$('rcam').textContent='Kamera robot: '+(cam==='user'?'depan':'belakang')}});
- c.on('close',()=>{if(conn===c){setSt('Terputus, menyambung ulang…');ctrlRetry(id)}})}
+  else if(d.t==='state'&&d.cam){cam=d.cam;if(camSel!=='both'){camSel=cam;$('rcam').textContent=rcamText()}}
+  else if(d.t==='dual')onDual(d,id);
+  else if(d.t==='alt'){altActive=d.cam}});
+ c.on('close',()=>{if(conn===c){stopDualUi();setSt('Terputus, menyambung ulang…');ctrlRetry(id)}})}
 function ctrlRetry(id){clearTimeout(rt);rt=setTimeout(()=>{
  if(peer.destroyed)return;
  if(peer.open)ctrlLink(id);else if(peer.disconnected){try{peer.reconnect()}catch(e){}ctrlRetry(id)}else ctrlRetry(id)},3000)}
 $('asCtrl').onclick=async()=>{const code=$('code').value.trim().toLowerCase().replace(/^robi-/,'');if(!code)return $('code').focus();
  try{local=await media(cfg.startCam)}catch(e){return alert('Izinkan kamera dan mikrofon')}
- store('robi.ctrl',code);role='ctrl';my=cfg.startCam;$('pick').hidden=true;$('ctrl').hidden=false;$('s_role').hidden=false;tracks();
+ store('robi.ctrl',code);role='ctrl';my=cfg.startCam;$('pick').hidden=true;$('ctrl').hidden=false;$('s_role').hidden=false;all('[data-mode]').forEach(o=>o.setAttribute('aria-pressed',o.dataset.mode===mode));tracks();
  const id='robi-'+code;
  peer=makePeer();
  peer.on('error',e=>{lastErr=e.type;log('ctrl error: '+e.type+' '+(e.message||''));setSt(errMsg(e)+' ['+e.type+']');if(e.type!=='browser-incompatible')ctrlRetry(id)});
@@ -338,7 +413,13 @@ $('asCtrl').onclick=async()=>{const code=$('code').value.trim().toLowerCase().re
  setInterval(()=>send({t:'batt?'}),5000);
  setInterval(()=>send({t:'drive',x,y,speed:+$('speed').value}),150)};
 all('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;all('[data-mode]').forEach(o=>o.setAttribute('aria-pressed',o===b));send({t:'mode',mode});tracks()});
-$('rcam').onclick=()=>{halt();cam=cam==='user'?'environment':'user';$('rcam').textContent='Kamera robot: '+(cam==='user'?'depan':'belakang');send({t:'cam',cam})};
+$('rcam').onclick=()=>{halt();const order=['user','environment','both'];const nx=order[(order.indexOf(camSel)+1)%3];
+ if(camSel==='both'){stopDualUi();send({t:'dual',on:false})}
+ camSel=nx;
+ if(nx==='both'){camMain=cam;bigCam=cam;send({t:'dual',on:true,main:cam})}
+ else{cam=nx;send({t:'cam',cam})}
+ $('rcam').textContent=rcamText()+(nx==='both'?' …':'')};
+$('pip').onclick=$('cpip').onclick=swapPip;
 let my='user';$('mcam').onclick=async()=>{const n=my==='user'?'environment':'user';try{await swap(n);my=n}catch(e){}};
 $('mic').onclick=()=>{mic=!mic;$('mic').setAttribute('aria-pressed',mic);tracks()};
 const p=$('ptt'),ptt=v=>{talk=v;p.setAttribute('aria-pressed',v);tracks()};
@@ -384,6 +465,9 @@ $('s_exit').onclick=()=>{try{N.exitApp()}catch(e){}};
 $('fwd').checked=!!cfg.fwd;$('fwd').onchange=e=>{cfg.fwd=e.target.checked;store('robi.cfg',JSON.stringify(cfg))};
 const lc=load('robi.ctrl');if(lc)$('code').value=lc;
 // Dibuka dari Orbit lewat "buka surveillance": langsung jadi robot
-if(N&&typeof N.startRole==='function'&&N.startRole()==='bot')setTimeout(()=>$('asBot').click(),300);
+const sr=N&&typeof N.startRole==='function'?N.startRole():'';
+if(sr==='bot')setTimeout(()=>$('asBot').click(),300);
+else if(sr==='ctrl'||sr==='spy'){$('asBot').hidden=true;if(sr==='spy')mode='spy';
+ if(lc)setTimeout(()=>$('asCtrl').click(),300);else $('code').focus()}
 window.addEventListener('pagehide',()=>{if(N)try{N.motor(0,0)}catch(e){}});
 </script></body></html>
