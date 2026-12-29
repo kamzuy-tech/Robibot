@@ -77,6 +77,7 @@ video,#eyes{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;ba
 <h3>Umum</h3>
 <label>Kamera awal<select id="s_cam"><option value="user">Depan</option><option value="environment">Belakang</option></select></label>
 <label class="row"><input type="checkbox" id="s_fwd"> Di HP robot: kamera depan menghadap ke depan</label>
+<label class="row" id="s_ab_row" hidden><input type="checkbox" id="s_autoback"> Di HP robot: kembali ke Coki otomatis saat pengendali keluar</label>
 <div id="s_native" hidden>
 <h3>Motor (aplikasi Android)</h3>
 <label>Kecepatan maksimum (60–255): <b id="v_max"></b><input id="s_max" type="range" min="60" max="255" step="5" style="padding:0"></label>
@@ -191,7 +192,7 @@ class MqttPeer extends Em{
    this.emit('connection',c);this._to(f,{type:'ack',sid:m.sid},1);setTimeout(()=>c._open(),0)}
   else if(m.type==='ack'){if(c&&c.sid===m.sid)c._open()}
   else if(m.type==='data'){if(c&&c.open)c._rx(m.d)}
-  else if(m.type==='bye'){if(c)c._close()}
+  else if(m.type==='bye'){if(c){c.bye=true;c._close()}}
   else if(m.type==='offer'){
    if(k&&k.sid===m.sid)return;if(k)k.close();
    k=new MCall(this,f,false,m.sid,m.tag);this.calls.set(ck,k);
@@ -215,7 +216,7 @@ const PROVIDERS={
  tailscale:{label:'Tailscale (segera hadir)',ready:false,
   note:'Belum ada. Sementara, pakai PeerJS dengan Host = IP Tailscale server sinyal Anda.'}
 };
-const DEF={v:2,brokers:'',relay:false,provider:'mqtt',host:'',port:'',path:'/',secure:true,turnUrl:'',turnUser:'',turnCred:'',startCam:'user',fwd:true};
+const DEF={v:2,brokers:'',relay:false,provider:'mqtt',host:'',port:'',path:'/',secure:true,turnUrl:'',turnUser:'',turnCred:'',startCam:'user',fwd:true,autoBack:true};
 let cfg={...DEF};try{const o=JSON.parse(localStorage.getItem('robi.cfg')||'{}');cfg={...DEF,...o};if(o.v!==2&&o.provider==='peerjs'&&!o.host)cfg.provider='mqtt';cfg.v=2}catch(e){}
 const makePeer=id=>(PROVIDERS[cfg.provider]&&PROVIDERS[cfg.provider].ready?PROVIDERS[cfg.provider]:PROVIDERS.mqtt).make(id,cfg);
 const store=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
@@ -303,6 +304,11 @@ async function dualStart(main){
  const lv=local.getVideoTracks()[0];if(!lv||lv.readyState!=='live'){try{await swap(main)}catch(e){}}
  if(gone())return;
  dual='alt';send({t:'dual',state:'alt',main});send({t:'alt',cam:main});altLoop()}
+/* Di Orbit/Coki: bila pengendali keluar, HP robot kembali ke Coki sendiri (keluar tegas: 1,5 dtk; putus sinyal: tunggu 60 dtk) */
+let backT=0;
+function scheduleBack(ms){clearTimeout(backT);if(!(N&&typeof N.isOrbit==='function')||cfg.autoBack===false)return;
+ backT=setTimeout(()=>{if(!conn||!conn.open){log('bot: pengendali keluar, kembali ke Coki');try{N.exitApp()}catch(e){}}},ms)}
+window.__leave=()=>{try{if(conn)conn.close()}catch(e){}};
 function botPeer(){
  peer=makePeer('robi-'+botCode);const p=peer;
  log('bot: membuka robi-'+botCode+' via '+cfg.provider);setTimeout(()=>{if(p===peer&&!p.open)log('bot: belum terbuka setelah 12 dtk (internet/server sinyal?)')},12000);
@@ -313,7 +319,7 @@ function botPeer(){
  p.on('disconnected',()=>{log('bot: terputus dari server sinyal');botSt='Server sinyal putus'+(lastErr?' ['+lastErr+']':'')+', mencoba lagi…';showInfo();setTimeout(()=>{if(p===peer&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(_){}},2000)});
  p.on('connection',c=>{
   if(conn&&conn.open){c.on('open',()=>c.close());return}
-  conn=c;
+  clearTimeout(backT);conn=c;
   c.on('open',()=>{botSt='Tersambung';showInfo();c.send({t:'state',cam})});
   c.on('data',async d=>{last=Date.now();
    if(d.t==='drive')drive(d);
@@ -324,7 +330,7 @@ function botPeer(){
    else if(d.t==='dual'){if(d.on)await dualStart(d.main==='environment'?'environment':'user');else await dualStop()}
    else if(d.t==='mode'){botMode=d.mode;$('face').style.opacity=d.mode==='tele'?1:0;syncEyes()}
    else if(d.t==='mood'&&d.mood in MOOD){$('eyes').className=d.mood;if(orbitEyes())try{N.mood(MOOD[d.mood])}catch(e){}}});
-  c.on('close',()=>{if(conn===c){conn=null;dualStop(true);motor(0,0);$('face').hidden=true;botMode='tele';botSt='Menunggu pengendali';showInfo();syncEyes()}})});
+  c.on('close',()=>{if(conn===c){conn=null;dualStop(true);motor(0,0);$('face').hidden=true;botMode='tele';botSt='Menunggu pengendali';showInfo();syncEyes();scheduleBack(c.bye?1500:60000)}})});
  p.on('call',c=>{if(!conn||c.peer!==conn.peer)return c.close();
   if(c.tag==='aux'){if(auxCall)try{auxCall.close()}catch(e){}
    if(dual==='live'&&aux){auxCall=c;c.answer(aux);c.on('close',()=>{if(auxCall===c)auxCall=null})}else c.close();return}
@@ -440,19 +446,19 @@ Object.entries(PROVIDERS).forEach(([k,v])=>{const o=document.createElement('opti
 let ncfg={maxSpeed:200,minPwm:0,swap:false,invert:false};
 function fill(){const c=cfg;sel.value=PROVIDERS[c.provider]&&PROVIDERS[c.provider].ready?c.provider:'mqtt';
  $('s_brokers').value=c.brokers||'';$('s_host').value=c.host;$('s_port').value=c.port;$('s_path').value=c.path;$('s_secure').checked=!!c.secure;
- $('s_turn').value=c.turnUrl;$('s_relay').checked=!!c.relay;$('s_tuser').value=c.turnUser;$('s_tcred').value=c.turnCred;$('s_cam').value=c.startCam;$('s_fwd').checked=!!c.fwd;
+ $('s_turn').value=c.turnUrl;$('s_relay').checked=!!c.relay;$('s_tuser').value=c.turnUser;$('s_tcred').value=c.turnCred;$('s_cam').value=c.startCam;$('s_fwd').checked=!!c.fwd;$('s_autoback').checked=c.autoBack!==false;
  $('s_pnote').textContent=PROVIDERS[sel.value].note||'';
  $('s_max').value=ncfg.maxSpeed;$('s_min').value=ncfg.minPwm;$('s_swap').checked=!!ncfg.swap;$('s_inv').checked=!!ncfg.invert;
  $('v_max').textContent=ncfg.maxSpeed;$('v_min').textContent=ncfg.minPwm}
 sel.onchange=()=>$('s_pnote').textContent=PROVIDERS[sel.value].note||'';
 $('s_max').oninput=e=>$('v_max').textContent=e.target.value;$('s_min').oninput=e=>$('v_min').textContent=e.target.value;
-if(N){$('s_native').hidden=false;$('s_exit').hidden=false;if(typeof N.openLegacy==='function')$('s_legacy').hidden=false;
+if(N){if(typeof N.isOrbit==='function')$('s_ab_row').hidden=false;$('s_native').hidden=false;$('s_exit').hidden=false;if(typeof N.openLegacy==='function')$('s_legacy').hidden=false;
  try{ncfg={...ncfg,...JSON.parse(N.getCfg())};usb=!!N.usbOk()}catch(e){}}
 $('gear').onclick=()=>{fill();$('s_log').textContent=LOG.join('\n');$('set').hidden=false;if(N)$('s_usbst').textContent='USB: '+(usb?'tersambung ke Arduino':'belum tersambung')};
 $('s_close').onclick=()=>$('set').hidden=true;
 $('s_save').onclick=()=>{
  cfg={v:2,brokers:$('s_brokers').value.trim(),provider:sel.value,host:$('s_host').value.trim(),port:$('s_port').value.trim(),path:$('s_path').value.trim()||'/',secure:$('s_secure').checked,
-  turnUrl:$('s_turn').value.trim(),relay:$('s_relay').checked,turnUser:$('s_tuser').value.trim(),turnCred:$('s_tcred').value.trim(),startCam:$('s_cam').value,fwd:$('s_fwd').checked};
+  turnUrl:$('s_turn').value.trim(),relay:$('s_relay').checked,turnUser:$('s_tuser').value.trim(),turnCred:$('s_tcred').value.trim(),startCam:$('s_cam').value,fwd:$('s_fwd').checked,autoBack:$('s_autoback').checked};
  store('robi.cfg',JSON.stringify(cfg));
  if(N){ncfg={maxSpeed:+$('s_max').value,minPwm:+$('s_min').value,swap:$('s_swap').checked,invert:$('s_inv').checked};try{N.setCfg(JSON.stringify(ncfg))}catch(e){}}
  location.reload()};
